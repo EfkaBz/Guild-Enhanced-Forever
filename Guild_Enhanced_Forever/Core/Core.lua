@@ -544,12 +544,16 @@ SlashCmdList.GUILDENHANCEDFOREVER = function(msg)
   elseif msg == "net" and ns.Net then
     ns.Net.Debug()
   elseif msg == "prof" and ns.ProfDebug then
-    ns.ProfDebug()  elseif msg == "help" then
+    ns.ProfDebug()
+  elseif msg == "version" or msg:match("^version%s") then
+    ns.VersionCommand(msg:match("^version%s+(%S+)"))
+  elseif msg == "help" then
     ns.Print("/gui — " .. L["open or close the window"])
     ns.Print("/gui blizzard — " .. L["J opens the game's guild window instead (toggle)"])
     ns.Print("/gui scale <0.6-1.6> — " .. L["window size"])
     ns.Print("/gui reset — " .. L["reset the window position"])
     ns.Print("/gef new — " .. L["what's new in this version"])
+    ns.Print("/gui version [on|off] — " .. L["version and new version alert"])
   else
     ns.Toggle()
   end

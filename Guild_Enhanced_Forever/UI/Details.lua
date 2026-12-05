@@ -185,6 +185,16 @@ function ns.BuildDetails(p, width)
   status.text:SetPoint("LEFT", status.dot, "RIGHT", 8, 0)
   status.ring:Hide()
   content.status = status
+  -- badges earned (guild achievements page), small icons on the right of the status
+  content.badges = {}
+  for i = 1, 6 do
+    local b = S.Icon(status, 18)
+    b:SetPoint("RIGHT", -4 - (i - 1) * 21, 0)
+    b:EnableMouse(true)
+    S.Tooltip(b, function(self) return self.tip end, "ANCHOR_RIGHT")
+    b:Hide()
+    content.badges[i] = b
+  end
 
   content.rank = infoLine(content, -100, L["Rank"])
   content.zone = infoLine(content, -120, L["Zone"])
@@ -277,6 +287,18 @@ function ns.ShowMember(m, quiet)
     or string.format(L["Offline for %s"], ns.LastOnlineText(m))
   st.text:SetText(stText)
   st.text:SetTextColor(color(m.online and C.text or C.muted))
+  local list = ns.MemberBadges and ns.MemberBadges(m) or {}
+  for i, b in ipairs(content.badges) do
+    local it = list[i]
+    if it then
+      b.tex:SetTexture(S.PickIcon(it.icon))
+      b:SetBorderColor(it.color[1], it.color[2], it.color[3], 1)
+      b.tip = { it.name .. "  ·  " .. it.tier, it.desc }
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
 
   content.rank:SetText(m.rank)
   content.rank:SetTextColor(color(C.gold))
@@ -366,3 +388,4 @@ end)
 
 ns.On("PNOTES", function() if current then ns.ShowMember(current, true) end end)
 ns.On("FAVORITES", function() if current then ns.ShowMember(current, true) end end)
+ns.On("ACHIEVEMENTS", function() if current and panel and panel:IsVisible() then ns.ShowMember(current, true) end end)

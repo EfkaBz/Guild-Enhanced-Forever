@@ -1,32 +1,27 @@
--- Guild Enhanced Forever: guild news page, like the game's own guild window: equipment looted, crafted or
--- bought by guildmates, and the other news the server keeps. Item icons, tooltips on hover,
--- Shift-click puts the item in the chat line.
--- Boss loot: the items guildmates receive in their bags from a dungeon or raid boss, seen by every
--- player who has the addon (their own loot and the group's loot messages) and shared with the guild.
+-- Guild Enhanced Forever: guild news page. Four views:
+--   Dungeon loot: the items guildmates receive from a dungeon boss;
+--   Raid loot: the items guildmates receive from a raid boss;
+--   Achievements: the guild achievements unlocked (Achievements page);
+--   All: the three together, by date.
+-- Boss loot is seen by every player who has the addon (their own loot and the group's loot messages)
+-- and shared with the guild. Item icons, tooltips on hover, Shift-click puts the item in the chat line.
 local _, ns = ...
 local S, L = ns.Skin, ns.L
 local C, color, gradient = S.C, S.Color, S.Gradient
 
 local PAGE = 9
 local ROW_H = 34
+local MAX_ROWS = 500 -- rows shown at most (more makes the list heavy and buggy)
 local page, scroll, content, rows, pills, emptyText = nil, nil, nil, {}, {}, nil
-local filter = "boss"
+local filter = "all"
+local searchText = "" -- lower case: a player, an item, a boss or an achievement
 local Sync = ns.Sync
 local now = GetServerTime or time
 
--- news types (the game's constants when it has them)
-local T = {
-  LOOT = NEWS_ITEM_LOOTED or 0, CRAFT = NEWS_ITEM_CRAFTED or 1, BUY = NEWS_ITEM_PURCHASED or 2,
-  GUILD_LEVEL = NEWS_GUILD_LEVEL or 3, GUILD_ACH = NEWS_GUILD_ACHIEVEMENT or 4,
-  PLAYER_ACH = NEWS_PLAYER_ACHIEVEMENT or 5, BOSS = NEWS_DUNGEON_ENCOUNTER or 6,
-  UPGRADE = NEWS_ITEM_UPGRADED or 9, LEGENDARY = NEWS_LEGENDARY_LOOTED or 10,
-}
-local ITEM_TYPES = { [T.LOOT] = true, [T.CRAFT] = true, [T.BUY] = true, [T.UPGRADE] = true, [T.LEGENDARY] = true }
+local FILTERS = { { "dungeon", "Dungeon loot" }, { "raid", "Raid loot" }, { "ach", "Achievements" }, { "all", "All" } }
+local EMPTY = { dungeon = "No dungeon loot yet.", raid = "No raid loot yet.", ach = "No achievement yet.",
+  all = "No news." }
 
-local FILTERS = { { "boss", "Boss loot" }, { "items", "Equipment" }, { "all", "All" } }
-
-local GetInfo = (C_GuildInfo and C_GuildInfo.GetGuildNewsInfo) or GetGuildNewsInfo
-local Query = (C_GuildInfo and C_GuildInfo.QueryGuildNews) or QueryGuildNews
 local IconByID = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
 local Instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 -- an item's icon from its link (known without the item being cached)
@@ -37,52 +32,12 @@ local function ItemIcon(link)
   return id and IconByID and IconByID(id) or nil
 end
 
-function ns.HasGuildNews() return GetInfo ~= nil and GetNumGuildNews ~= nil end
-
--- one news line, from either the table (newer clients) or the list of values (older ones)
-local function read(i)
-  local a, b, c, d, e, f, _, _, _, day, month = GetInfo(i)
-  if type(a) == "table" then
-    return { sticky = a.isSticky, header = a.isHeader, kind = a.newsType, who = a.whoText, what = a.whatText,
-      day = a.day, month = a.month }
-  end
-  if c == nil then return nil end
-  return { sticky = a, header = b, kind = c, who = d, what = e, id = f, day = day, month = month }
-end
-
 -- a name in its class color when the roster knows it
 local function who(name)
   if not name or name == "" then return "?" end
   local m = ns.byName[name] or ns.byName[ns.Short(name)]
   if m then return "|c" .. ns.ClassHex(m.classFile) .. m.short .. "|r" end
   return "|cffdddddd" .. ns.Short(name) .. "|r"
-end
-
-local function describe(n)
-  local what = n.what or ""
-  if n.kind == T.LOOT or n.kind == T.LEGENDARY or n.kind == T.UPGRADE then
-    return string.format(L["%s obtained %s"], who(n.who), what)
-  elseif n.kind == T.CRAFT then
-    return string.format(L["%s crafted %s"], who(n.who), what)
-  elseif n.kind == T.BUY then
-    return string.format(L["%s bought %s"], who(n.who), what)
-  elseif n.kind == T.PLAYER_ACH then
-    return string.format(L["%s earned %s"], who(n.who), "|cffffd100" .. what .. "|r")
-  elseif n.kind == T.GUILD_ACH then
-    return string.format(L["The guild earned %s"], "|cffffd100" .. what .. "|r")
-  elseif n.kind == T.BOSS then
-    return string.format(L["The guild defeated %s"], "|cffff8a6b" .. what .. "|r")
-  end
-  return (n.who and n.who ~= "" and (who(n.who) .. " ") or "") .. what
-end
-
--- day and month come from 0
-local function when(n)
-  if not n.day or not n.month then return "" end
-  local d, m = n.day + 1, n.month + 1
-  local now = date("*t")
-  if d == now.day and m == now.month then return L["Today"] end
-  return string.format("%02d/%02d", d, m)
 end
 
 local missingIcon = false
@@ -114,6 +69,12 @@ local function row(i)
       if self.boss then GameTooltip:AddLine(string.format(L["Boss: %s"], self.boss), 1, 0.54, 0.42) end
       GameTooltip:AddLine(L["Shift-click: link in chat"], 0.64, 0.6, 0.72)
       GameTooltip:Show()
+    elseif self.ach then
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:AddLine(L["Guild achievement"], 1, 0.82, 0)
+      GameTooltip:AddLine(self.ach.name .. "  ·  " .. self.ach.tier, 1, 1, 1)
+      GameTooltip:AddLine(self.ach.desc, 0.8, 0.8, 0.8, true)
+      GameTooltip:Show()
     end
   end)
   r:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -134,7 +95,7 @@ local function row(i)
   return r
 end
 
-local bossLoot -- defined below (Boss loot)
+local bossLoot, isRaidLoot -- defined below (Boss loot)
 
 local function fade(r, n, animate)
   r:Show()
@@ -154,53 +115,69 @@ local function lootWhen(t)
   return date("%d/%m %H:%M", t)
 end
 
+-- does a line match the search (player name, item name, boss, achievement)?
+local function has(s)
+  return type(s) == "string" and s:lower():find(searchText, 1, true) ~= nil
+end
+local function matches(rec)
+  if searchText == "" then return true end
+  if rec.ach then return has(rec.name) or has(rec.desc) or has(rec.tier) end
+  if has(rec.who) or has(ns.Short(rec.who or "")) or has(rec.boss) then return true end
+  local m = ns.byName[rec.who or ""] or ns.byName[ns.Short(rec.who or "")]
+  if m and has(m.short) then return true end
+  return has(type(rec.link) == "string" and rec.link:match("|h%[(.-)%]|h"))
+end
+
+-- the lines of the current view, newest first (the legend stays the oldest line)
+local function lines()
+  local list = {}
+  if filter ~= "ach" then
+    for _, rec in ipairs(bossLoot()) do
+      local raid = isRaidLoot(rec)
+      if (filter == "all" or (filter == "raid") == raid) and matches(rec) then list[#list + 1] = rec end
+    end
+  end
+  if (filter == "ach" or filter == "all") and ns.AchievementNews then
+    for _, a in ipairs(ns.AchievementNews()) do
+      a.ach = true
+      if matches(a) then list[#list + 1] = a end
+    end
+  end
+  table.sort(list, function(a, b) return (a.t or 0) > (b.t or 0) end)
+  return list
+end
+
 local function refresh(animate)
   if not page then return end
   local n = 0
   missingIcon = false
-  if filter == "boss" or filter == "all" then
-    for _, rec in ipairs(bossLoot()) do
-      n = n + 1
-      local r = row(n)
-      r.link, r.boss = rec.link, rec.boss
+  local list = lines()
+  -- over the limit: the most recent ones, the legend still at the bottom
+  if #list > MAX_ROWS then
+    local last = list[#list]
+    for i = #list, MAX_ROWS, -1 do list[i] = nil end
+    if last.legend then list[MAX_ROWS] = last end
+  end
+  for _, rec in ipairs(list) do
+    n = n + 1
+    local r = row(n)
+    if rec.ach then
+      r.link, r.boss, r.ach = nil, nil, rec
+      r.icon.tex:SetTexture(S.PickIcon(rec.icon))
+      r.text:SetText(string.format(L["The guild earned %s"], "|cffffd100" .. rec.name .. " (" .. rec.tier .. ")|r"))
+    else
+      r.link, r.boss, r.ach = rec.link, rec.boss, nil
       local icon = ItemIcon and ItemIcon(rec.link)
       if not icon then missingIcon = true end
       r.icon.tex:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
       r.text:SetText(string.format(L["%s obtained %s"], who(rec.who), rec.link))
-      r.time:SetText(lootWhen(rec.t))
-      fade(r, n, animate)
     end
-  end
-  local total = (filter ~= "boss" and ns.HasGuildNews()) and GetNumGuildNews() or 0
-  for i = 1, total do
-    local news = read(i)
-    if news and not news.header and (filter == "all" or ITEM_TYPES[news.kind]) then
-      n = n + 1
-      local r = row(n)
-      local isItem = ITEM_TYPES[news.kind] and news.what and news.what:find("|H", 1, true)
-      r.link, r.boss = isItem and news.what or nil, nil
-      local icon
-      if r.link then
-        icon = ItemIcon and ItemIcon(r.link)
-        if not icon then missingIcon = true end
-      elseif news.kind == T.BOSS then
-        icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01"
-      elseif news.kind == T.PLAYER_ACH or news.kind == T.GUILD_ACH or news.kind == T.GUILD_LEVEL then
-        icon = "Interface\\Icons\\INV_Misc_Trophy_01"
-      end
-      r.icon.tex:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-      r.text:SetText(describe(news))
-      r.time:SetText(when(news))
-      fade(r, n, animate)
-    end
+    r.time:SetText(lootWhen(rec.t))
+    fade(r, n, animate)
   end
   for i = n + 1, #rows do rows[i]:Hide() end
   content:SetHeight(math.max(1, n * ROW_H))
-  if filter == "boss" then
-    emptyText:SetText(L["No boss loot yet."])
-  else
-    emptyText:SetText(ns.HasGuildNews() and L["No news."] or L["Guild news is not available in this version of the game."])
-  end
+  emptyText:SetText(searchText ~= "" and L["No news matches your search."] or L[EMPTY[filter]])
   emptyText:SetShown(n == 0)
   page.count:SetText(string.format(L["%d news"], n))
 end
@@ -222,10 +199,44 @@ local function build(p)
     pill:SetActive(f[1] == filter)
   end
 
-  local refreshBtn = S.Button(p, L["Refresh"], 100, 22, function() if Query then Query() end end)
+  local refreshBtn = S.Button(p, L["Refresh"], 100, 22, function() refresh(true) end)
   refreshBtn:SetPoint("TOPRIGHT", 0, 0)
   p.count = S.Text(p, 11, "muted")
   p.count:SetPoint("RIGHT", refreshBtn, "LEFT", -12, 0)
+  p.count:SetWidth(90)
+  p.count:SetJustifyH("RIGHT")
+
+  -- search: a player's name or a particular item (also bosses and achievements)
+  local search = S.EditBox(p, 200, 24, L["Search a player or an item..."])
+  search:SetPoint("LEFT", pills[#pills], "RIGHT", 12, 0)
+  search:SetPoint("RIGHT", p.count, "LEFT", -10, 0)
+  search:SetMaxLetters(60)
+  local pendingSearch
+  search.onChange = function(t)
+    searchText = strtrim(t or ""):lower()
+    if pendingSearch then return end
+    pendingSearch = true
+    C_Timer.After(0.2, function()
+      pendingSearch = nil
+      scroll.bar:SetValue(0)
+      refresh(true)
+    end)
+  end
+  search.edit:SetScript("OnEscapePressed", function(self)
+    if self:GetText() ~= "" then self:SetText("") else self:ClearFocus() end
+  end)
+  -- magnifier: a ring and a handle
+  local ring = search:CreateTexture(nil, "OVERLAY")
+  ring:SetTexture(S.MEDIA .. "Ring")
+  ring:SetSize(11, 11)
+  ring:SetPoint("RIGHT", -12, 1)
+  ring:SetVertexColor(color(C.muted))
+  local handle = search:CreateTexture(nil, "OVERLAY")
+  handle:SetTexture(S.WHITE)
+  handle:SetSize(5, 1.6)
+  handle:SetPoint("CENTER", ring, "BOTTOMRIGHT", 0, 0)
+  handle:SetRotation(math.rad(-45))
+  handle:SetVertexColor(color(C.muted))
 
   local card = CreateFrame("Frame", nil, p)
   card:SetPoint("TOPLEFT", 0, -32)
@@ -239,10 +250,7 @@ local function build(p)
   emptyText:SetPoint("CENTER")
 end
 
-local function onShow()
-  if Query then Query() end -- the answer comes with GUILD_NEWS_UPDATE
-  refresh(true)
-end
+local function onShow() refresh(true) end
 
 ns.AddPage(PAGE, "News", build, onShow, { "Interface\\Icons\\INV_Box_02", "Interface\\Icons\\INV_Misc_Bag_10",
   "Interface\\Icons\\INV_Chest_Plate16", "Interface\\Icons\\INV_Misc_Coin_02" })
@@ -260,13 +268,13 @@ end
 
 local ev = CreateFrame("Frame")
 -- an event this client would not know must not break the file
-pcall(ev.RegisterEvent, ev, "GUILD_NEWS_UPDATE")
 pcall(ev.RegisterEvent, ev, "GET_ITEM_INFO_RECEIVED")
-ev:SetScript("OnEvent", function(_, event)
-  if event == "GET_ITEM_INFO_RECEIVED" and not missingIcon then return end
+ev:SetScript("OnEvent", function()
+  if not missingIcon then return end
   later()
 end)
 ns.On("SYNC_BOSSLOOT", later)
+ns.On("SYNC_ACH", later)
 ns.On("ROSTER", later)
 
 -- Boss loot -------------------------------------------------------------------------------------------
@@ -294,7 +302,7 @@ Sync.Register(COLL, {
 })
 
 -- for fun: always at the bottom of the list (the game's release day), never sent
-local LEGEND = { who = "Daeler Backbi", boss = "Baron Geddon", t = 1101168000 }
+local LEGEND = { who = "Daeler Backbi", boss = "Baron Geddon", t = 1101168000, raid = true, legend = true }
 local LEGEND_LINK = "|cffff8000|Hitem:19019::::::::60:::::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r"
 
 function bossLoot()
@@ -320,6 +328,13 @@ local function quality(link)
     if c and c.hex and c.hex:lower():find(hex, 1, true) then return i end
   end
   return 2
+end
+
+-- raid or dungeon: written with the record; older records (without it) are guessed from the
+-- rarity (epic or better: raid)
+function isRaidLoot(rec)
+  if rec.raid ~= nil then return rec.raid == true end
+  return type(rec.link) == "string" and quality(rec.link) >= 4
 end
 
 local bossGUIDs = {} -- guid -> boss name
@@ -429,7 +444,8 @@ local function record(name, link, boss)
   for _, r in ipairs(Sync.All(COLL)) do
     if r.who == m.name and itemID(r.link) == id and math.abs((r.t or 0) - t) < 1800 then return end
   end
-  Sync.Put(COLL, { id = key, who = m.name, link = link, boss = boss, t = t })
+  local _, kind = IsInInstance()
+  Sync.Put(COLL, { id = key, who = m.name, link = link, boss = boss, t = t, raid = kind == "raid" })
 end
 
 local function onLoot(text)

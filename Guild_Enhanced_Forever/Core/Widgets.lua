@@ -340,7 +340,7 @@ end
 -- Side tabs ------------------------------------------------------------------------
 -- the spellbook's icon tabs, in a column along the right edge of a window; the label shows
 -- on hover; a counter bubble per tab. items: { { label, icon }, ... }
-local TAB_SIZE, TAB_STEP = 32, 46
+local TAB_SIZE, TAB_STEP = 32, 44
 function S.SideTabs(parent, items, onSelect)
   local bar = CreateFrame("Frame", nil, parent)
   bar:SetSize(TAB_SIZE + 8, #items * TAB_STEP)

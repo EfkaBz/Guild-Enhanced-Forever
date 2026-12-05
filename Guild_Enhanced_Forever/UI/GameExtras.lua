@@ -225,6 +225,14 @@ local function bracket(t)
   return rounds
 end
 
+-- the winner of a tournament's final (nil while it is not over)
+function ns.TourneyChampion(t)
+  if type(t) ~= "table" then return nil end
+  local ok, rounds = pcall(bracket, t)
+  local final = ok and rounds and rounds[#rounds] and rounds[#rounds][1]
+  return final and final.w
+end
+
 -- my match to play (round, slot, opponent)
 local function myMatch(t)
   if not t or t.st ~= "run" then return end

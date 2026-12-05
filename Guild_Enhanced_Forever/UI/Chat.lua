@@ -448,7 +448,25 @@ local function build(p)
   if smf.SetIndentedWordWrap then smf:SetIndentedWordWrap(true) end
   smf:SetSpacing(3)
   smf:SetHyperlinksEnabled(true)
-  smf:SetScript("OnHyperlinkClick", function(self, link, text, button) SetItemRef(link, text, button, self) end)
+  smf:SetScript("OnHyperlinkClick", function(self, link, text, button)
+    local name = link:match("^player:([^:]+)")
+    if name then
+      -- player links are handled here: the game's handler needs a real chat frame (with an edit box)
+      local member
+      for _, m in ipairs(ns.members) do
+        if m.name == name or m.short == name then member = m break end
+      end
+      if button == "RightButton" then
+        if member then ns.MemberMenu(self, member) end
+      elseif not (member and ns.IsMe(member)) or IsShiftKeyDown() then
+        -- whisper (or /who on shift-click) through the game's own chat window
+        if input and input.edit then input.edit:ClearFocus() end
+        SetItemRef(link, text, button, DEFAULT_CHAT_FRAME)
+      end
+      return
+    end
+    SetItemRef(link, text, button, DEFAULT_CHAT_FRAME)
+  end)
   smf:SetScript("OnHyperlinkEnter", function(self, link)
     local kind = link:match("^(%a+):")
     if kind == "item" or kind == "spell" or kind == "enchant" or kind == "quest" then

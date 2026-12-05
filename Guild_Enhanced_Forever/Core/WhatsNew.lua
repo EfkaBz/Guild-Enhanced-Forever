@@ -5,10 +5,10 @@ local S, L = ns.Skin, ns.L
 
 -- the new things of this version: icon, title, text (English keys, translated in the locales)
 local NEWS = {
-  { "Interface\\Icons\\Trade_Alchemy", "Reagents in the recipe tooltips",
-    "Hover a recipe in the professions directory to see its reagents and how many you have. Crafters share them when they open their profession window." },
-  { "Interface\\Icons\\INV_Hammer_20", "Reagents of the craft requests",
-    "Hover a craft request to see every reagent it needs, for the quantity asked." },
+  { { "Interface\\Icons\\INV_Letter_15", "Interface\\Icons\\INV_Misc_Note_01" }, "New version alert",
+    "When a guildmate or a group member has a newer version of the addon, a line in the chat tells you, at each login until you update. Type /gui version off to turn it off." },
+  { { "Interface\\Icons\\INV_Misc_Gear_01", "Interface\\Icons\\Trade_Engineering" }, "In the game's menus",
+    "Guild Enhanced now has its entry in the addons menu of the minimap and its page in Esc > Options > AddOns." },
 }
 
 local function version()
@@ -17,10 +17,11 @@ local function version()
 end
 
 local win
-local W, ROW = 460, 52
+local W = 520
+local ICON, PAD, GAP = 36, 14, 14 -- icon size, inner margin, space between two entries
 
 local function build()
-  win = S.Window("GuildEnhancedForeverWhatsNew", UIParent, W, 120 + #NEWS * ROW, "", "portrait")
+  win = S.Window("GuildEnhancedForeverWhatsNew", UIParent, W, 200, "", "portrait")
   win:SetFrameStrata("DIALOG")
   win:SetToplevel(true)
   win:SetPoint("CENTER", 0, 60)
@@ -40,20 +41,39 @@ local function build()
   card:SetPoint("TOPLEFT", 12, -64)
   card:SetPoint("BOTTOMRIGHT", -12, 48)
   S.Card(card, 6)
+  -- entries stacked by their real height (the text wraps, longer in some languages)
+  local textW = W - 24 - PAD * 2 - ICON - 12
+  local y = -PAD
   for i, n in ipairs(NEWS) do
-    local y = -10 - (i - 1) * ROW
-    local icon = S.Icon(card, 36)
-    icon:SetPoint("TOPLEFT", 12, y)
-    icon.tex:SetTexture(S.PickIcon({ n[1], "Interface\\Icons\\INV_Misc_QuestionMark" }))
+    if i > 1 then
+      local rule = S.Rule(card, nil, 0.35)
+      rule:SetPoint("TOPLEFT", PAD, y + GAP / 2)
+      rule:SetPoint("TOPRIGHT", -PAD, y + GAP / 2)
+    end
+    local icon = S.Icon(card, ICON)
+    icon:SetPoint("TOPLEFT", PAD, y)
+    local list = type(n[1]) == "table" and n[1] or { n[1] }
+    local paths = {}
+    for _, p in ipairs(list) do paths[#paths + 1] = p end
+    paths[#paths + 1] = "Interface\\Icons\\INV_Misc_Note_01"
+    icon.tex:SetTexture(S.PickIcon(paths))
     local t = S.Text(card, 13, "gold")
-    t:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, 0)
+    t:SetPoint("TOPLEFT", icon, "TOPRIGHT", 12, 0)
+    t:SetWidth(textW)
     t:SetText(L[n[2]])
     local d = S.Text(card, 11, "text")
-    d:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -3)
-    d:SetWidth(W - 100)
+    d:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -4)
+    d:SetWidth(textW)
     d:SetWordWrap(true)
+    d:SetJustifyV("TOP")
+    d:SetSpacing(2)
     d:SetText(L[n[3]])
+    d:SetHeight(d:GetStringHeight() + 2)
+    local h = math.max(ICON, t:GetStringHeight() + 4 + d:GetStringHeight())
+    y = y - h - GAP
   end
+  -- the window fits the entries: title bar 64, card, buttons 48
+  win:SetHeight(64 + (-y - GAP + PAD) + 48)
   local hint = S.Text(win, 11, "muted")
   hint:SetPoint("BOTTOMLEFT", 20, 22)
   hint:SetText(L["Type /gef new to see this window again."])

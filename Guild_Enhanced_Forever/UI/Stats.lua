@@ -1,5 +1,5 @@
 -- Guild Enhanced Forever: statistics page.
---   Most active members of the last 7 days (time seen online, counted while you are online too),
+--   Most active members of the last 7 days (time seen online, shared by every guildmate with the addon),
 --   newcomers of the week, levels and classes charts, seniority and guild anniversaries.
 -- Join dates: from the guild event log and from new names in the roster; shared with the
 -- guildmates who have the addon (collection "joined": the earliest known date wins). An
@@ -18,28 +18,152 @@ ns.OnMyName(function(n) me = n end) -- full roster name once known
 local DAY = 86400
 
 -- Activity ----------------------------------------------------------------------------------------------
+-- The same numbers for everyone: the day is cut into 5-minute slots on the server clock. Every
+-- guildmate with the addon notes the slots in which he sees each member online and shares them
+-- (collection "presence", one record per observer and per day: only its observer writes it).
+-- A member's time is the number of slots in which at least one observer saw him online: never
+-- counted twice, and the same union of records gives the same result on every client.
 local function dayNum(t) return math.floor((t or now()) / DAY) end
 
--- every 5 minutes: 5 minutes for each guildmate online
-C_Timer.NewTicker(300, function()
-  if not IsInGuild() or #ns.members == 0 or not ns.db then return end
-  local act = ns.GuildTable("activity")
-  local d = dayNum()
-  act[d] = act[d] or {}
-  for _, m in ipairs(ns.members) do
-    if m.online then act[d][m.short] = (act[d][m.short] or 0) + 5 end
+local PRESENCE = "presence"
+local SLOT = 300
+local PER_DAY = DAY / SLOT -- 288 slots a day
+local PUT_EVERY = 900      -- my record is shared at most every 15 minutes
+
+-- slots <-> "12-40,52,60-61"
+local function encode(set)
+  local list = {}
+  for s in pairs(set) do list[#list + 1] = s end
+  table.sort(list)
+  local out, i = {}, 1
+  while i <= #list do
+    local a, b = list[i], list[i]
+    while list[i + 1] == b + 1 do i = i + 1; b = list[i] end
+    out[#out + 1] = a == b and tostring(a) or (a .. "-" .. b)
+    i = i + 1
   end
-  for k in pairs(act) do if k < d - 14 then act[k] = nil end end
+  return table.concat(out, ",")
+end
+local function decode(str, fn)
+  if type(str) ~= "string" then return end
+  for a, b in str:gmatch("(%d+)%-?(%d*)") do
+    a = tonumber(a); b = tonumber(b) or a
+    if a and b and b >= a and b < PER_DAY then for s = a, b do fn(s) end end
+  end
+end
+
+Sync.Register(PRESENCE, {
+  keep = 9 * DAY,
+  expired = function(r, t) return type(r.d) ~= "number" or r.d < dayNum(t) - 8 end,
+  validate = function(rec)
+    if type(rec.d) ~= "number" or type(rec.s) ~= "table" or math.abs(rec.d - dayNum()) > 8 then return false end
+    -- an observer only writes his own records
+    if type(rec.ed) ~= "string" or not ns.byName[rec.ed] or rec.id ~= rec.ed .. "|" .. rec.d then return false end
+    local n = 0
+    for k, v in pairs(rec.s) do
+      n = n + 1
+      if type(k) ~= "string" or type(v) ~= "string" or #v > 2000 or n > 1000 then return false end
+    end
+    return true
+  end,
+})
+
+-- my observations of the current day (kept between sessions until shared)
+local mine = { day = nil, sets = {}, dirty = false, lastPut = 0 }
+local function myId(d) return ns.MyName() .. "|" .. d end
+
+local function savePending()
+  local p = ns.GuildTable("presenceMine")
+  local s = {}
+  for name, set in pairs(mine.sets) do s[name] = encode(set) end
+  p.d, p.s, p.dirty = mine.day, s, mine.dirty
+  return s
+end
+
+local function flush(force)
+  if not mine.day or not mine.dirty then return end
+  if not force and GetTime() - mine.lastPut < PUT_EVERY then return end
+  local s = savePending()
+  Sync.Put(PRESENCE, { id = myId(mine.day), d = mine.day, s = s }, true)
+  mine.dirty, mine.lastPut = false, GetTime()
+  ns.GuildTable("presenceMine").dirty = false
+end
+
+local function merge(sets, s)
+  if type(s) ~= "table" then return end
+  for name, str in pairs(s) do
+    local set = sets[name] or {}
+    sets[name] = set
+    decode(str, function(x) set[x] = true end)
+  end
+end
+
+local function loadDay(d)
+  mine.day, mine.sets, mine.dirty = d, {}, false
+  local r = Sync.Get(PRESENCE, myId(d))
+  if r then merge(mine.sets, r.s) end
+  local p = ns.GuildTable("presenceMine")
+  if p.d == d and p.dirty then
+    merge(mine.sets, p.s)
+    mine.dirty = true
+  end
+end
+
+-- every minute: the current slot for each guildmate online
+C_Timer.NewTicker(60, function()
+  if not IsInGuild() or #ns.members == 0 or not ns.db or not Sync.Started() then return end
+  ns.db.activity = nil -- the old count (local to each player)
+  local t = now()
+  local d, slot = dayNum(t), math.floor((t % DAY) / SLOT)
+  if mine.day ~= d then
+    flush(true) -- the day that ends
+    loadDay(d)
+  end
+  for _, m in ipairs(ns.members) do
+    if m.online then
+      local set = mine.sets[m.short]
+      if not set then set = {}; mine.sets[m.short] = set end
+      if not set[slot] then set[slot] = true; mine.dirty = true end
+    end
+  end
+  if mine.dirty then savePending() end
+  flush(false)
 end)
 
 local function activity()
-  local act, d, sum = ns.GuildTable("activity"), dayNum(), {}
-  for k, list in pairs(act) do
-    if k > d - 7 then for name, min in pairs(list) do sum[name] = (sum[name] or 0) + min end end
+  local cur = math.floor(now() / SLOT)
+  local from = cur - 7 * PER_DAY -- the last 7 days, to the minute
+  local seen = {}
+  local function add(d, s)
+    if type(d) ~= "number" or type(s) ~= "table" or (d + 1) * PER_DAY <= from then return end
+    local base = d * PER_DAY
+    for name, str in pairs(s) do
+      if ns.byName[name] then
+        local set = seen[name] or {}
+        seen[name] = set
+        decode(str, function(x)
+          local a = base + x
+          if a > from and a <= cur then set[a] = true end
+        end)
+      end
+    end
+  end
+  for _, r in ipairs(Sync.All(PRESENCE)) do add(r.d, r.s) end
+  if mine.day and mine.dirty then
+    local s = {}
+    for name, set in pairs(mine.sets) do s[name] = encode(set) end
+    add(mine.day, s) -- not shared yet
   end
   local list = {}
-  for name, min in pairs(sum) do if ns.byName[name] then list[#list + 1] = { name = name, min = min } end end
-  table.sort(list, function(a, b) return a.min > b.min end)
+  for name, set in pairs(seen) do
+    local n = 0
+    for _ in pairs(set) do n = n + 1 end
+    list[#list + 1] = { name = name, min = n * 5 }
+  end
+  table.sort(list, function(a, b)
+    if a.min ~= b.min then return a.min > b.min end
+    return a.name < b.name -- same order everywhere on a tie
+  end)
   return list
 end
 
@@ -343,7 +467,7 @@ local function build(p)
   hint:SetPoint("BOTTOMLEFT", 12, 10)
   hint:SetPoint("RIGHT", -12, 0)
   hint:SetWordWrap(true)
-  hint:SetText(L["Time seen online by Guild Enhanced while you are online."])
+  hint:SetText(L["Time seen online by all the guildmates who have Guild Enhanced (shared)."])
 
   ui.colB = column(p, COL_W + gap, L["Levels"])
   local chart = CreateFrame("Frame", nil, ui.colB)
@@ -404,3 +528,4 @@ local function later()
 end
 ns.On("ROSTER", later)
 ns.On("SYNC_JOINED", later)
+ns.On("SYNC_PRESENCE", later)
