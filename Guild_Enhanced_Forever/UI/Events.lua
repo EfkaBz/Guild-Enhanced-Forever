@@ -29,7 +29,7 @@ ns.ROLES = ROLES
 
 local CLASS_ROLE = { WARRIOR = "tank", PRIEST = "heal", PALADIN = "heal", SHAMAN = "heal", DRUID = "heal" }
 local ROLE_ORDER = { "tank", "heal", "dps" }
--- several roles: kept as a set in ns.db.myRoles, shared as text ("tank,heal", in the order above)
+-- several roles: kept as a set per character in ns.db.charRoles, shared as text ("tank,heal", in the order above)
 local function parseRoles(text, fallback)
   local set, list = {}, {}
   if type(text) == "string" then
@@ -39,13 +39,22 @@ local function parseRoles(text, fallback)
   for _, r in ipairs(ROLE_ORDER) do if set[r] then list[#list + 1] = r end end
   return list
 end
+-- per character (the saved variables are shared by the whole account: an alt keeps his own roles);
+-- the old account-wide myRole / myRoles are no longer read, each character starts from his class
+local function charKey()
+  return (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+end
 local function myRoleSet()
   local db = ns.db
-  if type(db.myRoles) ~= "table" or not next(db.myRoles) then
+  db.charRoles = type(db.charRoles) == "table" and db.charRoles or {}
+  local key = charKey()
+  local set = db.charRoles[key]
+  if type(set) ~= "table" or not next(set) then
     local _, file = UnitClass("player")
-    db.myRoles = { [(db.myRole and ROLE[db.myRole]) and db.myRole or CLASS_ROLE[file] or "dps"] = true }
+    set = { [CLASS_ROLE[file] or "dps"] = true }
+    db.charRoles[key] = set
   end
-  return db.myRoles
+  return set
 end
 function ns.MyRoles()
   local set, list = myRoleSet(), {}
@@ -211,7 +220,6 @@ function ns.ToggleMyRole(role)
   else
     set[role] = true
   end
-  ns.db.myRole = ns.MyRole()
   -- the answers already given follow the new roles
   local txt, first = myRolesText(), ns.MyRole()
   for _, r in ipairs(Sync.All("rsvp")) do

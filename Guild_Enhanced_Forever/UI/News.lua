@@ -75,6 +75,12 @@ local function row(i)
       GameTooltip:AddLine(self.ach.name .. "  ·  " .. self.ach.tier, 1, 1, 1)
       GameTooltip:AddLine(self.ach.desc, 0.8, 0.8, 0.8, true)
       GameTooltip:Show()
+    elseif self.fk then
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:AddLine(L["First guild kill"], 1, 0.82, 0)
+      GameTooltip:AddLine(self.fk.name, 1, 0.54, 0.42)
+      if self.fk.inst ~= "" then GameTooltip:AddLine(self.fk.inst, 0.8, 0.8, 0.8) end
+      GameTooltip:Show()
     end
   end)
   r:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -122,6 +128,7 @@ end
 local function matches(rec)
   if searchText == "" then return true end
   if rec.ach then return has(rec.name) or has(rec.desc) or has(rec.tier) end
+  if rec.fk then return has(rec.name) or has(rec.inst) end
   if has(rec.who) or has(ns.Short(rec.who or "")) or has(rec.boss) then return true end
   local m = ns.byName[rec.who or ""] or ns.byName[ns.Short(rec.who or "")]
   if m and has(m.short) then return true end
@@ -140,6 +147,11 @@ local function lines()
   if (filter == "ach" or filter == "all") and ns.AchievementNews then
     for _, a in ipairs(ns.AchievementNews()) do
       a.ach = true
+      if matches(a) then list[#list + 1] = a end
+    end
+  end
+  if (filter == "ach" or filter == "all") and ns.FirstKillNews then
+    for _, a in ipairs(ns.FirstKillNews()) do
       if matches(a) then list[#list + 1] = a end
     end
   end
@@ -162,10 +174,16 @@ local function refresh(animate)
     n = n + 1
     local r = row(n)
     if rec.ach then
-      r.link, r.boss, r.ach = nil, nil, rec
+      r.link, r.boss, r.ach, r.fk = nil, nil, rec, nil
       r.icon.tex:SetTexture(S.PickIcon(rec.icon))
       r.text:SetText(string.format(L["The guild earned %s"], "|cffffd100" .. rec.name .. " (" .. rec.tier .. ")|r"))
+    elseif rec.fk then
+      r.link, r.boss, r.ach, r.fk = nil, nil, nil, rec
+      r.icon.tex:SetTexture(S.PickIcon(rec.icon))
+      r.text:SetText(string.format(L["First guild kill: %s"], "|cffff8a6a" .. rec.name .. "|r"
+        .. (rec.inst ~= "" and ("  |cff999999(" .. rec.inst .. ")|r") or "")))
     else
+      r.fk = nil
       r.link, r.boss, r.ach = rec.link, rec.boss, nil
       local icon = ItemIcon and ItemIcon(rec.link)
       if not icon then missingIcon = true end
@@ -275,6 +293,7 @@ ev:SetScript("OnEvent", function()
 end)
 ns.On("SYNC_BOSSLOOT", later)
 ns.On("SYNC_ACH", later)
+ns.On("ACHIEVEMENTS", later) -- (the first guild kills)
 ns.On("ROSTER", later)
 
 -- Boss loot -------------------------------------------------------------------------------------------

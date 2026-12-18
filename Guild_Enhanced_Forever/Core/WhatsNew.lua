@@ -5,10 +5,16 @@ local S, L = ns.Skin, ns.L
 
 -- the new things of this version: icon, title, text (English keys, translated in the locales)
 local NEWS = {
-  { { "Interface\\Icons\\INV_Letter_15", "Interface\\Icons\\INV_Misc_Note_01" }, "New version alert",
-    "When a guildmate or a group member has a newer version of the addon, a line in the chat tells you, at each login until you update. Type /gui version off to turn it off." },
-  { { "Interface\\Icons\\INV_Misc_Gear_01", "Interface\\Icons\\Trade_Engineering" }, "In the game's menus",
-    "Guild Enhanced now has its entry in the addons menu of the minimap and its page in Esc > Options > AddOns." },
+  { { "Interface\\Icons\\INV_Misc_PocketWatch_01", "Interface\\Icons\\INV_Misc_Note_06" }, "This week",
+    "A new tab in the Achievements page: three weekly challenges for the whole guild, changed at each weekly reset, and the raid bosses the guild has killed since the reset." },
+  { { "Interface\\Icons\\Spell_Fire_SelfDestruct", "Interface\\Icons\\INV_Misc_Map_01" }, "Full clears in dungeons",
+    "Full clear now works in dungeons too (they have no lockout), with three tiers. New achievement Explorers: fully clear different instances." },
+  { { "Interface\\Icons\\INV_Misc_Head_Dragon_01", "Interface\\Icons\\Ability_Warrior_BattleShout" }, "First guild kills",
+    "The first time the guild kills a boss, a pop-up and a line in the News page." },
+  { { "Interface\\Icons\\INV_Misc_Bone_ElfSkull_01", "Interface\\Icons\\INV_Misc_Trophy_01" }, "Badges and contributors",
+    "New Dungeon pillar badge (bosses killed in a guild group), the top contributors in the achievements' tooltips and a badge ranking in the Statistics page." },
+  { { "Interface\\Icons\\INV_Misc_Gear_01", "Interface\\Icons\\Trade_Engineering" }, "Fixes",
+    "Your roles are now saved for each character: your alts keep their own. Master artisans no longer counts a profession at the cap of a lower rank." },
 }
 
 local function version()

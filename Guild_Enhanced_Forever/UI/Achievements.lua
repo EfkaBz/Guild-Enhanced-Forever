@@ -9,7 +9,10 @@
 -- Badges: the same counts per member (boss loot received, crafts made, events attended...); each
 -- member shares his own in his "tally" record. Shown in the member card and in the My badges view.
 -- Boss kills: a boss killed in a guild group (half the group at least from the guild) is written
--- in the collection "kills"; a full clear (every boss of a saved instance, the same evening) too.
+-- in the collection "kills"; a full clear too: every boss of a saved instance the same evening
+-- (raids), or every usual boss of a dungeon in one run, found in the guild's kills (no lockout).
+-- This week: three weekly challenges (the same for the whole guild, drawn from the week number)
+-- and the raid bosses down since the weekly reset. First guild kills: a line in the News page.
 local _, ns = ...
 local S, L = ns.Skin, ns.L
 local C, color = S.C, S.Color
@@ -36,6 +39,7 @@ local CATS = {
   { "life", "Guild life", I(icon("INV_Misc_Note_06"), icon("INV_Scroll_03")) },
   { "games", "Mini-games", I(icon("INV_Misc_Dice_01"), icon("INV_Misc_Dice_02")) },
   { "badges", "My badges", I(icon("INV_Misc_Ribbon_01"), icon("INV_Misc_Trophy_01")) },
+  { "week", "This week", I(icon("INV_Misc_PocketWatch_01"), icon("INV_Misc_Note_06")) },
 }
 
 local ACH = {
@@ -65,8 +69,10 @@ local ACH = {
     desc = "Kill a raid boss with a raid made only of guild members.",
     tiers = { 1 }, icon = I(icon("INV_Misc_Head_Dragon_Black"), icon("INV_Misc_Head_Dragon_01")) },
   { key = "clear", cat = "raids", name = "Full clear",
-    desc = "Kill every boss of an instance in the same evening in a guild group.",
-    tiers = { 1 }, icon = I(icon("Spell_Fire_SelfDestruct"), icon("Spell_Fire_Fireball02")) },
+    desc = "Complete %d full clears (every boss of an instance in one run, in a guild group).",
+    tiers = { 1, 10, 50 }, icon = I(icon("Spell_Fire_SelfDestruct"), icon("Spell_Fire_Fireball02")) },
+  { key = "explorer", cat = "raids", name = "Explorers", desc = "Fully clear %d different instances.",
+    tiers = { 3, 6, 10 }, icon = I(icon("INV_Misc_Map_01"), icon("INV_Misc_Spyglass_02")) },
 
   { key = "masters", cat = "profs", name = "Master artisans",
     desc = "Have a member at the maximum skill in %d professions.",
@@ -107,7 +113,12 @@ local BADGES = {
     icon = I(icon("INV_Misc_Trophy_01"), icon("INV_Crown_01")) },
   { key = "chat", name = "Chatterbox", desc = "Send %d messages in the guild chat.", tiers = { 1000 },
     icon = I(icon("INV_Letter_15"), icon("INV_Misc_Note_01")) },
+  { key = "bosses", name = "Dungeon pillar", desc = "Kill %d bosses in a guild group.", tiers = { 25, 100, 500 },
+    icon = I(icon("INV_Misc_Bone_ElfSkull_01"), icon("Ability_Warrior_BattleShout")) },
 }
+
+-- guild achievement -> member counter: the top contributors shown in the card's tooltip
+local CONTRIB = { loot = "loot", epic = "epic", kills = "bosses", crafts = "crafts", events = "org", board = "post" }
 
 local BY_KEY = {}
 for _, a in ipairs(ACH) do BY_KEY[a.key] = a end
@@ -119,6 +130,8 @@ local function db()
   t.g = t.g or {}
   t.p = t.p or {}
   t.mine = t.mine or {}
+  t.ci = t.ci or {} -- instances fully cleared (Explorers)
+  t.fk = t.fk or {} -- first guild kill of each boss: encounter -> { t, b = boss, i = instance, old }
   t.start = t.start or now()
   return t
 end
@@ -174,6 +187,9 @@ local function bumpP(d, name, key)
   dirty = true
 end
 
+local clearRuns = {}  -- the full clears found in the kills (detectClears)
+local freshKills = {} -- first guild kills of the last scan (pop-up)
+
 local function scan()
   if not Sync.Started() or not IsInGuild() then return end
   local d, t = db(), now()
@@ -218,13 +234,49 @@ local function scan()
       end
     end
   end
+  local fkInit = d.fkInit
+  if not fkInit then d.fkInit = t end
   for _, r in ipairs(Sync.All("kills")) do
     if r.kind == "clear" then
       if once(d, "x|" .. r.id) then bump(d, "clear") end
-    elseif once(d, "k|" .. r.id) then
-      bump(d, "kills")
-      if r.full then bump(d, "fullraid") end
+      if r.iid and not d.ci[tostring(r.iid)] then d.ci[tostring(r.iid)] = true; dirty = true end
+    else
+      if once(d, "k|" .. r.id) then
+        bump(d, "kills")
+        if r.full then bump(d, "fullraid") end
+      end
+      -- the guildmates of the group (Dungeon pillar badge)
+      if type(r.who) == "string" and once(d, "p|" .. r.id) then
+        for name in r.who:gmatch("[^,]+") do bumpP(d, name, "bosses") end
+      end
+      -- first guild kill of a boss: the kills from before the first count only mark the bosses known
+      if r.enc and type(r.t) == "number" then
+        local fk = d.fk[r.enc]
+        if not fk or r.t < fk.t then
+          local old = not fkInit or r.t < fkInit
+          d.fk[r.enc] = { t = r.t, b = r.boss, i = r.inst, old = (old or (fk and fk.old)) or nil }
+          if not fk and not old and r.t > t - 1800 then freshKills[#freshKills + 1] = d.fk[r.enc] end
+        end
+      end
     end
+  end
+  -- the full clears found in the kills (dungeons, see detectClears)
+  for _, run in ipairs(clearRuns) do
+    if once(d, "x|" .. run.id) then bump(d, "clear") end
+    if run.iid and not d.ci[tostring(run.iid)] then d.ci[tostring(run.iid)] = true; dirty = true end
+  end
+  local nci = 0
+  for _ in pairs(d.ci) do nci = nci + 1 end
+  best(d, "explorer", nci)
+  -- members' contributions (tooltips of the guild achievements)
+  for _, r in ipairs(Sync.All("bossloot")) do
+    if r.who and once(d, "L|" .. r.id) then bumpP(d, r.who, "loot") end
+  end
+  for _, r in ipairs(Sync.All("events")) do
+    if r.by and not r.del and once(d, "o|" .. r.id) then bumpP(d, r.by, "org") end
+  end
+  for _, r in ipairs(Sync.All("board")) do
+    if r.by and not r.del and once(d, "B|" .. r.id) then bumpP(d, r.by, "post") end
   end
   -- mini-games: each game counts for its two players
   local played, chess = 0, 0
@@ -328,19 +380,21 @@ local LIVE = {
   end,
   peak = function() return math.max(gval("peak"), ns.numOnline or 0) end,
   masters = function()
-    local top, by = {}, {}
+    -- the maximum skill: the game's cap (the highest one seen, 300 at least), not the member's
+    -- current rank (75/75 at Apprentice is not a master)
+    local by, cap = {}, 300
     for _, r in ipairs(Sync.All("prof")) do
       for _, p in ipairs(type(r.p) == "table" and r.p or {}) do
         if p.k then
-          top[p.k] = math.max(top[p.k] or 0, tonumber(p.m) or 0)
+          cap = math.max(cap, tonumber(p.m) or 0)
           by[p.k] = math.max(by[p.k] or 0, tonumber(p.r) or 0)
         end
       end
     end
     local n = 0
-    for k, m in pairs(top) do if m > 0 and (by[k] or 0) >= m then n = n + 1 end end
-    best(db(), "masters", n)
-    return db().g.masters or n
+    for _, r in pairs(by) do if r >= cap then n = n + 1 end end
+    db().g.masters = nil -- (an old, wrong count)
+    return n
   end,
   recipes = function()
     local codes, n = {}, 0
@@ -423,6 +477,63 @@ function ns.AchievementNews()
         desc = string.format(L[a.desc], tiersOf(a)[r.tier or 1] or 0) }
     end
   end
+  return list
+end
+
+local BOSS_ICON = I(icon("INV_Misc_Head_Dragon_01"), icon("Ability_Warrior_BattleShout"))
+
+-- the first guild kills, for the News page: { t, icon, name = boss, inst, fk = true }
+function ns.FirstKillNews()
+  local list = {}
+  for _, fk in pairs(db().fk) do
+    if not fk.old and type(fk.t) == "number" then
+      list[#list + 1] = { t = fk.t, icon = BOSS_ICON, name = fk.b or "?", inst = fk.i or "", fk = true }
+    end
+  end
+  return list
+end
+
+-- the members who contributed the most to a counter: { { name, value } } (3 at most)
+local function topContrib(key)
+  local d, vals = db(), {}
+  for name in pairs(d.p) do vals[name] = true end
+  for _, r in ipairs(Sync.All("tally")) do if r.id then vals[r.id] = true end end
+  local list = {}
+  for name in pairs(vals) do
+    if ns.byName[name] or ns.byName[ns.Short(name)] then
+      local v = pval(name, key)
+      if v > 0 then list[#list + 1] = { name, v } end
+    end
+  end
+  table.sort(list, function(a, b) return a[2] > b[2] end)
+  for i = #list, 4, -1 do list[i] = nil end
+  return list
+end
+
+-- a member's badge points and badges earned
+local function memberBadgePoints(name)
+  local pts, n = 0, 0
+  for _, b in ipairs(BADGES) do
+    local tier = badgeTier(b, name)
+    if tier > 0 then
+      n = n + 1
+      for k = 1, tier do pts = pts + tierPoints(k, #b.tiers) end
+    end
+  end
+  return pts, n
+end
+
+-- the members ranked by badge points (Statistics page): { { m, pts, n } }, best first
+function ns.BadgeRanking()
+  local list = {}
+  for _, m in ipairs(ns.members) do
+    local pts, n = memberBadgePoints(m.name)
+    if pts > 0 then list[#list + 1] = { m = m, pts = pts, n = n } end
+  end
+  table.sort(list, function(a, b)
+    if a.pts ~= b.pts then return a.pts > b.pts end
+    return (a.m.short or "") < (b.m.short or "")
+  end)
   return list
 end
 
@@ -546,27 +657,34 @@ local function groupGuildmates()
     units[1] = "player"
     for i = 1, (GetNumSubgroupMembers and GetNumSubgroupMembers() or 0) do units[#units + 1] = "party" .. i end
   end
-  local n, g = 0, 0
+  local n, g, names = 0, 0, {}
   for _, u in ipairs(units) do
     if UnitExists(u) then
       n = n + 1
       local name = UnitName(u)
-      if u == "player" or (safe(name) and ns.byName[name]) then g = g + 1 end
+      if u == "player" or UnitIsUnit(u, "player") then
+        g = g + 1
+        names[#names + 1] = ns.MyName()
+      elseif safe(name) and ns.byName[name] then
+        g = g + 1
+        names[#names + 1] = ns.byName[name].name
+      end
     end
   end
-  return n, g
+  return n, g, names
 end
 
 local waitClear
 local function onKill(encounterID, name, difficulty)
   if not Sync.Started() or not IsInGroup or not IsInGroup() then return end
-  local n, g = groupGuildmates()
+  local n, g, names = groupGuildmates()
   if n < 2 or g * 2 < n then return end
-  local instName, _, _, _, _, _, _, instID = GetInstanceInfo()
+  local instName, instType, _, _, _, _, _, instID = GetInstanceInfo()
   local id = tostring(encounterID) .. ":" .. tostring(difficulty or 0) .. ":" .. math.floor(now() / 1800)
   if not Sync.Get("kills", id) then
     local raid = IsInRaid and IsInRaid() or false
     Sync.Put("kills", { id = id, boss = safe(name) and name or nil, enc = encounterID, inst = instName, iid = instID,
+      diff = difficulty, it = instType == "raid" and "raid" or nil, who = table.concat(names, ","),
       n = n, g = g, full = raid and n >= 10 and g == n or nil, t = now() })
   end
   if RequestRaidInfo and GetSavedInstanceInfo then
@@ -578,11 +696,13 @@ end
 -- after a kill: every boss of the saved instance down, the same evening, in a guild group
 local function checkClear()
   local w = waitClear
-  if not w or GetTime() - w.at > 20 then return end
-  waitClear = nil
+  if not w then return end
+  if GetTime() - w.at > 20 then waitClear = nil return end
+  -- (an UPDATE_INSTANCE_INFO sent for something else may come before the answer: kept until found)
   for i = 1, (GetNumSavedInstances and GetNumSavedInstances() or 0) do
     local name, lockID, _, diff, _, _, _, _, _, _, numEnc, progress = GetSavedInstanceInfo(i)
     if name == w.inst and (not w.diff or diff == w.diff) and (numEnc or 0) >= 2 and (progress or 0) >= numEnc then
+      waitClear = nil
       local bosses, n, since = {}, 0, now() - 12 * 3600
       for _, r in ipairs(Sync.All("kills")) do
         if r.kind ~= "clear" and r.iid == w.iid and (r.t or 0) >= since and r.enc and not bosses[r.enc] then
@@ -597,6 +717,74 @@ local function checkClear()
       return
     end
   end
+end
+
+-- Dungeons have no lockout (GetSavedInstanceInfo never lists them): the clears are found in the
+-- shared kills instead. A run: the bosses of one instance (and difficulty) killed by guild groups,
+-- less than 3 h between two kills; a boss killed again starts a new run. The instance's bosses are
+-- learned from the guild's runs: the ones killed in at least half of them (rare spawns and optional
+-- bosses left out). A run that killed them all is a full clear (2 runs and 3 bosses at least known).
+local RUN_GAP, SAME_KILL = 3 * 3600, 600
+local clearsDirty = true
+
+local function killDiff(r)
+  return tonumber(r.diff) or tonumber(type(r.id) == "string" and r.id:match("^%d+:(%d+):") or nil) or 0
+end
+
+-- (every client finds them in the same shared kills: counted on its own, nothing sent)
+local function detectClears()
+  if not clearsDirty or not Sync.Started() then return end
+  clearsDirty = false
+  local groups, found = {}, {}
+  for _, r in ipairs(Sync.All("kills")) do
+    if r.kind ~= "clear" and r.iid and r.enc and type(r.t) == "number" then
+      local key = tostring(r.iid) .. ":" .. killDiff(r)
+      local list = groups[key] or {}
+      groups[key] = list
+      list[#list + 1] = r
+    end
+  end
+  for key, list in pairs(groups) do
+    table.sort(list, function(a, b) return a.t < b.t end)
+    local runs, cur = {}, nil
+    for _, r in ipairs(list) do
+      local seen = cur and cur.set[r.enc]
+      if seen and r.t - seen < SAME_KILL then
+        -- the same kill written twice (two guildmates, two half-hour ids): counted once
+        cur.last = math.max(cur.last, r.t)
+      else
+        if not cur or seen or r.t - cur.last > RUN_GAP then
+          cur = { key = key, set = {}, n = 0, start = r.t, last = r.t, inst = r.inst, iid = r.iid }
+          runs[#runs + 1] = cur
+        end
+        cur.set[r.enc] = r.t
+        cur.n = cur.n + 1
+        cur.last = r.t
+      end
+    end
+    if #runs >= 2 then
+      local count, top = {}, 0
+      for _, run in ipairs(runs) do
+        for enc in pairs(run.set) do
+          count[enc] = (count[enc] or 0) + 1
+          if count[enc] > top then top = count[enc] end
+        end
+      end
+      local core, ncore, need = {}, 0, math.max(2, top * 0.5)
+      for enc, c in pairs(count) do if c >= need then core[enc] = true; ncore = ncore + 1 end end
+      if ncore >= 3 then
+        for _, run in ipairs(runs) do
+          local all = true
+          for enc in pairs(core) do if not run.set[enc] then all = false break end end
+          if all then
+            run.id = "clear:" .. key .. ":" .. math.floor(run.start / 1800)
+            found[#found + 1] = run
+          end
+        end
+      end
+    end
+  end
+  clearRuns = found
 end
 
 local kev = CreateFrame("Frame")
@@ -622,6 +810,171 @@ kev:SetScript("OnEvent", function(_, event, ...)
     end
   end
 end)
+
+-- This week ---------------------------------------------------------------------------------------------
+-- The week runs from the weekly reset (the game's, or Wednesday 7:00 UTC without the API).
+local WEEK = 7 * DAY
+local ANCHOR = 1704265200 -- a Wednesday, 7:00 UTC
+local function weekStart()
+  local t = now()
+  local left = C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset and C_DateAndTime.GetSecondsUntilWeeklyReset()
+  if type(left) == "number" and left > 0 and left <= WEEK then return t + left - WEEK, left end
+  local start = t - (t - ANCHOR) % WEEK
+  return start, start + WEEK - t
+end
+local function weekIndex(ws) return math.floor((ws - ANCHOR) / WEEK + 0.5) end
+
+local function isRaidKill(r)
+  if r.it then return r.it == "raid" end
+  local diff = killDiff(r)
+  return diff ~= 0 and diff ~= 1 and diff ~= 2 -- (older records: dungeons are normal or heroic)
+end
+
+-- the weekly challenges: three of them each week, the same for the whole guild
+local CHALLENGES = {
+  { key = "clears", name = "Dungeon sweepers", desc = "Complete %d full clears this week.", goal = 5,
+    icon = I(icon("Spell_Fire_SelfDestruct"), icon("Spell_Fire_Fireball02")),
+    count = function(ws)
+      local n = 0
+      for _, run in ipairs(clearRuns) do if run.last >= ws then n = n + 1 end end
+      for _, r in ipairs(Sync.All("kills")) do if r.kind == "clear" and (r.t or 0) >= ws then n = n + 1 end end
+      return n
+    end },
+  { key = "kills", name = "Boss week", desc = "Kill %d bosses in guild groups this week.", goal = 40,
+    icon = I(icon("Ability_Warrior_BattleShout"), icon("INV_Misc_Head_Dragon_01")),
+    count = function(ws)
+      local n = 0
+      for _, r in ipairs(Sync.All("kills")) do if r.kind ~= "clear" and (r.t or 0) >= ws then n = n + 1 end end
+      return n
+    end },
+  { key = "crafts", name = "Busy workshops", desc = "Fulfill %d craft requests this week.", goal = 10,
+    icon = I(icon("Trade_Engineering"), icon("INV_Gizmo_01")),
+    count = function(ws)
+      local n = 0
+      for _, r in ipairs(Sync.All("craft")) do if r.st == "done" and (r.v or 0) >= ws then n = n + 1 end end
+      return n
+    end },
+  { key = "epics", name = "Purple week", desc = "Obtain %d epic items from bosses this week.", goal = 8,
+    icon = I(icon("INV_Misc_Gem_Amethyst_02"), icon("INV_Chest_Plate16")),
+    count = function(ws)
+      local n = 0
+      for _, r in ipairs(Sync.All("bossloot")) do
+        if (r.t or 0) >= ws and type(r.link) == "string" and quality(r.link) >= 4 then n = n + 1 end
+      end
+      return n
+    end },
+  { key = "events", name = "Get together", desc = "Hold %d guild events this week.", goal = 3,
+    icon = I(icon("INV_Misc_Note_06"), icon("INV_Scroll_08")),
+    count = function(ws)
+      local n, t = 0, now()
+      for _, r in ipairs(Sync.All("events")) do
+        if not r.del and type(r.t) == "number" and r.t >= ws and r.t <= t then n = n + 1 end
+      end
+      return n
+    end },
+  { key = "signups", name = "All aboard", desc = "Gather %d sign-ups for this week's events.", goal = 25,
+    icon = I(icon("Spell_Holy_PrayerOfHealing"), icon("INV_Misc_GroupNeedMore")),
+    count = function(ws)
+      local n = 0
+      for _, r in ipairs(Sync.All("rsvp")) do
+        local ev = r.st == "yes" and r.ev and Sync.Get("events", r.ev)
+        if ev and type(ev.t) == "number" and ev.t >= ws and ev.t < ws + WEEK then n = n + 1 end
+      end
+      return n
+    end },
+  { key = "board", name = "Town crier", desc = "Publish %d announcements this week.", goal = 3,
+    icon = I(icon("INV_Misc_Note_02"), icon("INV_Scroll_03")),
+    count = function(ws)
+      local n = 0
+      for _, r in ipairs(Sync.All("board")) do if not r.del and (r.at or r.v or 0) >= ws then n = n + 1 end end
+      return n
+    end },
+}
+
+-- this week's three challenges: { def, value }
+local function weeklyChallenges()
+  local ws = weekStart()
+  -- (Park-Miller: small enough numbers to stay exact, the same draw on every client)
+  local seed = weekIndex(ws) % 2147483646 + 1
+  local pool = {}
+  for i = 1, #CHALLENGES do pool[i] = i end
+  for _ = 1, 4 do seed = (seed * 16807) % 2147483647 end -- (the first draws of near seeds are alike)
+  local list = {}
+  for k = 1, 3 do
+    seed = (seed * 16807) % 2147483647
+    local j = math.floor(seed * #pool / 2147483647) + 1
+    local c = CHALLENGES[table.remove(pool, j)]
+    list[k] = { def = c, v = c.count(ws) }
+  end
+  return list
+end
+
+-- the raids of the guild and the bosses down this week: { name, total, killed, bosses = { { name, down } } }
+local function raidProgress()
+  local ws = weekStart()
+  local raids = {}
+  for _, r in ipairs(Sync.All("kills")) do
+    if r.kind ~= "clear" and r.iid and r.enc and isRaidKill(r) then
+      local key = tostring(r.iid)
+      local raid = raids[key]
+      if not raid then
+        raid = { name = r.inst or "?", byEnc = {}, order = {} }
+        raids[key] = raid
+      end
+      local b = raid.byEnc[r.enc]
+      if not b then
+        b = { name = r.boss or "?", first = r.t or 0 }
+        raid.byEnc[r.enc] = b
+        raid.order[#raid.order + 1] = b
+      end
+      if b.name == "?" and r.boss then b.name = r.boss end
+      if (r.t or 0) >= ws then b.down = true end
+      if (r.t or 0) < b.first then b.first = r.t end
+    end
+  end
+  local list = {}
+  for _, raid in pairs(raids) do
+    table.sort(raid.order, function(a, b) return a.first < b.first end)
+    local killed = 0
+    for _, b in ipairs(raid.order) do if b.down then killed = killed + 1 end end
+    list[#list + 1] = { name = raid.name, total = #raid.order, killed = killed, bosses = raid.order }
+  end
+  table.sort(list, function(a, b) return a.name < b.name end)
+  return list
+end
+
+-- a challenge completed: a pop-up, once
+local function checkWeekly()
+  if not ready then return end
+  local d = db()
+  local idx = weekIndex(weekStart())
+  if type(d.wk) ~= "table" or d.wk.id ~= idx then
+    -- a new week: the challenges already done (before the first check) are only noted
+    d.wk = { id = idx, done = {}, init = false }
+  end
+  for _, c in ipairs(weeklyChallenges()) do
+    if c.v >= c.def.goal and not d.wk.done[c.def.key] then
+      d.wk.done[c.def.key] = true
+      if d.wk.init then
+        ns.Notify({ icon = c.def.icon, title = L["Weekly challenge completed"],
+          text = L[c.def.name] .. "  ·  " .. string.format(L[c.def.desc], c.def.goal), color = C.gold,
+          buttons = { { L["View"], function() ns.ShowAchievements("week") end, true } } })
+      end
+    end
+  end
+  d.wk.init = true
+end
+
+-- the first guild kills just seen: a pop-up
+local function flushFirstKills()
+  local list = freshKills
+  freshKills = {}
+  if #list == 0 or not ready then return end
+  local fk = list[#list]
+  ns.Notify({ icon = BOSS_ICON, title = L["First guild kill"],
+    text = #list == 1 and ((fk.b or "?") .. (fk.i and ("  ·  " .. fk.i) or "")) or string.format(L["%d bosses killed by the guild for the first time!"], #list),
+    color = C.gold })
+end
 
 -- Page ------------------------------------------------------------------------------------------------
 local page, scroll, content, pills, cards, emptyText = nil, nil, nil, {}, {}, nil
@@ -710,7 +1063,7 @@ local function fill(c, n, def, v, tiers, reached, dates, animate)
   end
   local pts = 0
   for k = 1, count do pts = pts + tierPoints(k, #tiers) end
-  c.points:SetText(def.cat ~= nil and string.format(L["%d pts"], pts) or "")
+  c.points:SetText((def.cat ~= nil and not def.nopts) and string.format(L["%d pts"], pts) or "")
   local goal = tiers[nextTier]
   animateBar(c, goal, v, animate)
   c.bar:SetColors(done and C.good or C.gold1)
@@ -727,6 +1080,21 @@ local function fill(c, n, def, v, tiers, reached, dates, animate)
     end
     tip[#tip + 1] = label
   end
+  -- the guild achievements: who contributed the most
+  local ck = def.cat and CONTRIB[def.key]
+  if ck then
+    local top = topContrib(ck)
+    if #top > 0 then
+      tip[#tip + 1] = " "
+      tip[#tip + 1] = "|cffffd100" .. L["Top contributors"] .. "|r"
+      for k, e in ipairs(top) do
+        local m = ns.byName[e[1]] or ns.byName[ns.Short(e[1])]
+        local label = m and ("|c" .. ns.ClassHex(m.classFile) .. m.short .. "|r") or ns.Short(e[1])
+        tip[#tip + 1] = k .. ".  " .. label .. "  |cffbbbbbb" .. e[2] .. "|r"
+      end
+    end
+  end
+  for _, line in ipairs(def.extra or {}) do tip[#tip + 1] = line end
   c.tip = tip
   c:Show()
   if animate then
@@ -750,6 +1118,30 @@ local function refresh(animate)
       fill(card(n), n, b, v, b.tiers, reached, nil, animate)
     end
     page.hint:SetText(L["Your badges are shown in your member card."])
+  elseif cat == "week" then
+    -- the three challenges, then the raids
+    for _, ch in ipairs(weeklyChallenges()) do
+      n = n + 1
+      local c = ch.def
+      local def = { name = c.name, desc = c.desc, icon = c.icon, cat = "week", nopts = true }
+      fill(card(n), n, def, ch.v, { c.goal }, { ch.v >= c.goal }, nil, animate)
+    end
+    for _, raid in ipairs(raidProgress()) do
+      if raid.total > 0 then
+        n = n + 1
+        local extra = { " " }
+        for _, b in ipairs(raid.bosses) do
+          extra[#extra + 1] = (b.down and "|cff1eff00" or "|cff999999") .. b.name .. "|r"
+        end
+        local def = { name = raid.name, desc = "Bosses killed by the guild this week (out of %d).", icon = BOSS_ICON,
+          cat = "week", nopts = true, extra = extra }
+        fill(card(n), n, def, raid.killed, { raid.total }, { raid.killed >= raid.total }, nil, animate)
+      end
+    end
+    local _, left = weekStart()
+    local span = left >= DAY and string.format(L["%d d"], math.floor(left / DAY))
+      or string.format(L["%d h"], math.max(1, math.floor(left / 3600)))
+    page.hint:SetText(string.format(L["Weekly challenges change at the weekly reset (in %s)."], span))
   else
     LIVE.classes() -- (the number of classes of the guild)
     for _, a in ipairs(ACH) do
@@ -790,8 +1182,9 @@ local function build(p)
     pills[i] = pill
     pill:SetActive(c[1] == cat)
   end
-  p.points = S.Text(p, 13, "gold")
-  p.points:SetPoint("TOPRIGHT", 0, -5)
+  -- (at the bottom: the category pills take the whole top row)
+  p.points = S.Text(p, 12, "gold")
+  p.points:SetPoint("BOTTOMRIGHT", -2, 0)
   p.points:SetJustifyH("RIGHT")
   p.hint = S.Text(p, 11, "muted")
   p.hint:SetPoint("BOTTOMLEFT", 2, 0)
@@ -829,9 +1222,12 @@ local function update()
     pending = nil
     if not Sync.Started() then return end
     dirty = false
+    if ready then detectClears() end
     scan()
     checkUnlocks()
     checkMyBadges()
+    checkWeekly()
+    flushFirstKills()
     if dirty then publish() end
     if page and page:IsVisible() then refresh(false) end
     ns.Fire("ACHIEVEMENTS")
@@ -842,6 +1238,7 @@ for _, e in ipairs({ "SYNC_BOSSLOOT", "SYNC_CRAFT", "SYNC_EVENTS", "SYNC_RSVP", 
   "SYNC_TOURNEY", "SYNC_TRES", "SYNC_KILLS", "SYNC_GSTATS", "SYNC_PROF", "SYNC_TALLY", "SYNC_ACH", "ROSTER" }) do
   ns.On(e, update)
 end
+ns.On("SYNC_KILLS", function() clearsDirty = true end)
 ns.On("SYNC_READY", function()
   update()
   -- the guild's records (achievements already unlocked) arrive first

@@ -1,6 +1,6 @@
 -- Guild Enhanced Forever: statistics page.
 --   Most active members of the last 7 days (time seen online, shared by every guildmate with the addon),
---   newcomers of the week, levels and classes charts, seniority and guild anniversaries.
+--   newcomers of the week, levels and classes charts, seniority and guild anniversaries, badge ranking.
 -- Join dates: from the guild event log and from new names in the roster; shared with the
 -- guildmates who have the addon (collection "joined": the earliest known date wins). An
 -- anniversary shows a pop-up with a Congratulate button that only fills your chat line: you send it.
@@ -12,7 +12,7 @@ local now = GetServerTime or time
 
 local PAGE = 7
 local COL_W = 292
-local page, ui = nil, { active = {}, newbies = {}, levels = {}, classes = {}, seniors = {} }
+local page, ui = nil, { active = {}, newbies = {}, levels = {}, classes = {}, seniors = {}, rank = {} }
 local me = UnitName("player")
 ns.OnMyName(function(n) me = n end) -- full roster name once known
 local DAY = 86400
@@ -414,7 +414,7 @@ local function refresh(animate)
     if (a.today > 0) ~= (b.today > 0) then return a.today > 0 end
     return a.d < b.d
   end)
-  for i = 1, 16 do
+  for i = 1, 7 do
     local e = list[i]
     local r = ui.seniors[i]
     if e then
@@ -446,6 +446,25 @@ local function refresh(animate)
     end
   end
   ui.seniorEmpty:SetShown(#list == 0)
+
+  -- badge ranking: the members' badge points (Achievements page)
+  local rank = ns.BadgeRanking and ns.BadgeRanking() or {}
+  local topPts = rank[1] and rank[1].pts or 1
+  for i = 1, 8 do
+    local e = rank[i]
+    if e then
+      local r = barRow(ui.colC, ui.rank, i, -262 - (i - 1) * 22)
+      r.who = e.m.name
+      r.rank:SetText(i)
+      r.name:SetText(e.m.short)
+      r.name:SetTextColor(ns.ClassColor(e.m.classFile))
+      r.bar:SetValue(e.pts / topPts, animate and i * 0.04 or nil)
+      r.value:SetText(string.format(L["%d pts"], e.pts))
+    elseif ui.rank[i] then
+      ui.rank[i]:Hide()
+    end
+  end
+  ui.rankEmpty:SetShown(#rank == 0)
 end
 
 local function build(p)
@@ -502,6 +521,12 @@ local function build(p)
   ui.seniorEmpty:SetPoint("RIGHT", -14, 0)
   ui.seniorEmpty:SetWordWrap(true)
   ui.seniorEmpty:SetText(L["Join dates come from the guild log and from the guildmates who have Guild Enhanced."])
+  ui.rankTitle = S.Section(ui.colC, L["Badge ranking"])
+  ui.rankTitle:SetPoint("TOPLEFT", 12, -230)
+  ui.rankTitle:SetPoint("TOPRIGHT", -12, -230)
+  ui.rankEmpty = S.Text(ui.colC, 11, "muted")
+  ui.rankEmpty:SetPoint("TOPLEFT", 14, -264)
+  ui.rankEmpty:SetText(L["No badge earned yet."])
   local h2 = S.Text(ui.colC, 9, "muted")
   h2:SetPoint("BOTTOMLEFT", 12, 10)
   h2:SetPoint("RIGHT", -12, 0)
@@ -529,3 +554,4 @@ end
 ns.On("ROSTER", later)
 ns.On("SYNC_JOINED", later)
 ns.On("SYNC_PRESENCE", later)
+ns.On("ACHIEVEMENTS", later) -- (the badge ranking)
